@@ -1,0 +1,317 @@
+// Esquema de dados — Personalizador de Cestas PR Frutas e Verduras
+// Todos os valores monetários usam Decimal(10,2). Os cálculos são feitos no
+// servidor em centavos inteiros (ver src/lib/money.ts e src/lib/pricing).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+/// Modalidade de personalização da cesta.
+enum CustomizationMode {
+  /// Troca por valor equivalente: preço fixo, valor dos itens não pode ultrapassar o original (+ tolerância).
+  EQUIVALENT_VALUE
+  /// Retirada com desconto: itens retirados geram desconto; acréscimos são cobrados.
+  REMOVAL_DISCOUNT
+  /// Troca livre com preço fixo: trocas por qualquer produto ativo, respeitando limites.
+  FREE_FIXED_PRICE
+}
+
+/// Tipo de kit — permite expandir para kits de carnes, frutas, verduras etc.
+enum KitType {
+  CESTA_BASICA
+  KIT_CARNES
+  KIT_FRUTAS
+  KIT_VERDURAS
+  KIT_HORTIFRUTI
+  OUTRO
+}
+
+enum CustomizationStatus {
+  /// Cliente confirmou a personalização na página (ainda não enviou o WhatsApp).
+  CONFIRMED
+  /// Cliente tocou no botão para abrir o WhatsApp (o envio em si não é garantido).
+  WHATSAPP_OPENED
+  /// Loja confirmou o pedido com o cliente.
+  APPROVED
+  /// Pedido cancelado.
+  CANCELED
+}
+
+enum ItemChange {
+  UNCHANGED
+  INCREASED
+  DECREASED
+  REMOVED
+  SUBSTITUTED
+  ADDED
+}
+
+// ---------------------------------------------------------------------------
+// Administração
+// ---------------------------------------------------------------------------
+
+model AdminUser {
+  id                  String         @id @default(cuid())
+  name                String
+  email               String         @unique
+  /// Hash bcrypt da senha. A senha em texto puro nunca é armazenada.
+  passwordHash        String
+  active              Boolean        @default(true)
+  /// Tentativas de login falhas consecutivas (bloqueio temporário após o limite).
+  failedLoginAttempts Int            @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+  sessions            AdminSession[]
+  shareLinks          ShareLink[]
+}
+
+/// Sessões do painel. Guardamos somente o hash SHA-256 do token do cookie.
+model AdminSession {
+  id          String    @id @default(cuid())
+  tokenHash   String    @unique
+  adminUserId String
+  adminUser   AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime  @default(now())
+  userAgent   String?
+
+  @@index([adminUserId])
+  @@index([expiresAt])
+}
+
+/// Configurações gerais da loja (linha única, id = 1).
+model StoreSettings {
+  id             Int      @id @default(1)
+  storeName      String   @default("PR Frutas e Verduras")
+  /// Número que recebe as mensagens (somente dígitos, com DDI 55).
+  whatsappNumber String   @default("")
+  /// Texto curto exibido no rodapé da página do cliente (ex.: horário de atendimento).
+  footerNote     String?
+  updatedAt      DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Catálogo
+// ---------------------------------------------------------------------------
+
+model ProductImage {
+  id        String    @id @default(cuid())
+  data      Bytes
+  mimeType  String
+  size      Int
+  createdAt DateTime  @default(now())
+  products  Product[]
+}
+
+model Product {
+  id                  String            @id @default(cuid())
+  name                String
+  description         String?
+  category            String?
+  /// Unidade de medida no singular (ex.: "pacote", "unidade", "kg", "lata").
+  unit                String            @default("unidade")
+  /// Preço unitário de referência usado nos cálculos.
+  price               Decimal           @db.Decimal(10, 2)
+  /// Emoji/ícone exibido quando não há imagem.
+  icon                String?
+  imageUrl            String?
+  imageId             String?
+  image               ProductImage?     @relation(fields: [imageId], references: [id], onDelete: SetNull)
+  active              Boolean           @default(true)
+  /// Pode ser adicionado como produto extra (fora da composição original).
+  allowAsAddition     Boolean           @default(false)
+  /// Limite de unidades deste produto por personalização (opcional).
+  maxQuantityPerOrder Int?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  basketItems         BasketItem[]
+  rulesFrom           SubstitutionRule[] @relation("RuleFrom")
+  rulesTo             SubstitutionRule[] @relation("RuleTo")
+
+  @@index([active])
+}
+
+model Basket {
+  id                     String                @id @default(cuid())
+  name                   String
+  slug                   String                @unique
+  description            String?
+  kitType                KitType               @default(CESTA_BASICA)
+  originalPrice          Decimal               @db.Decimal(10, 2)
+  active                 Boolean               @default(true)
+
+  // ---- Regras comerciais ----
+  customizationMode      CustomizationMode     @default(EQUIVALENT_VALUE)
+  /// Permite diminuir e retirar itens.
+  allowRemovals          Boolean               @default(true)
+  /// Permite aumentar quantidades além da original.
+  allowIncreases         Boolean               @default(true)
+  allowSubstitutions     Boolean               @default(true)
+  /// Permite adicionar produtos que não fazem parte da cesta.
+  allowExtraProducts     Boolean               @default(false)
+  minTotalUnits          Int?
+  maxTotalUnits          Int?
+  /// Valor máximo (R$) que os itens finais podem ultrapassar o valor original dos itens.
+  /// Na troca equivalente, vazio = 0. Na troca livre, vazio = sem limite.
+  valueTolerance         Decimal?              @db.Decimal(10, 2)
+  /// Retirada com desconto: percentual do valor retirado convertido em desconto.
+  removalDiscountPercent Int                   @default(100)
+  maxDiscount            Decimal?              @db.Decimal(10, 2)
+  minFinalPrice          Decimal?              @db.Decimal(10, 2)
+
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+  items                  BasketItem[]
+  substitutionRules      SubstitutionRule[]
+  shareLinks             ShareLink[]
+  customizations         BasketCustomization[]
+}
+
+model BasketItem {
+  id            String   @id @default(cuid())
+  basketId      String
+  basket        Basket   @relation(fields: [basketId], references: [id], onDelete: Cascade)
+  productId     String
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  /// Quantidade original na cesta.
+  quantity      Int
+  /// Quantidade mínima permitida (0 = pode ser retirado).
+  minQuantity   Int      @default(0)
+  /// Quantidade máxima permitida (vazio = limite padrão do sistema).
+  maxQuantity   Int?
+  substitutable Boolean  @default(true)
+  sortOrder     Int      @default(0)
+
+  @@unique([basketId, productId])
+  @@index([basketId])
+}
+
+/// Define que `fromProduct` pode ser trocado por `toProduct`.
+/// basketId vazio = regra válida para todas as cestas.
+model SubstitutionRule {
+  id            String   @id @default(cuid())
+  basketId      String?
+  basket        Basket?  @relation(fields: [basketId], references: [id], onDelete: Cascade)
+  fromProductId String
+  fromProduct   Product  @relation("RuleFrom", fields: [fromProductId], references: [id], onDelete: Cascade)
+  toProductId   String
+  toProduct     Product  @relation("RuleTo", fields: [toProductId], references: [id], onDelete: Cascade)
+  /// Equivalência: `fromQuantity` unidades do original equivalem a `toQuantity` do substituto.
+  fromQuantity  Int      @default(1)
+  toQuantity    Int      @default(1)
+  /// Valor adicional cobrado por unidade do substituto (diferença de preço configurada).
+  extraCharge   Decimal  @default(0) @db.Decimal(10, 2)
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  @@index([fromProductId])
+  @@index([basketId])
+}
+
+// ---------------------------------------------------------------------------
+// Links e personalizações
+// ---------------------------------------------------------------------------
+
+model ShareLink {
+  id             String                @id @default(cuid())
+  /// Token aleatório (não sequencial) usado na URL pública /c/{token}.
+  token          String                @unique
+  basketId       String
+  basket         Basket                @relation(fields: [basketId], references: [id], onDelete: Cascade)
+  label          String?
+  customerName   String?
+  customerPhone  String?
+  expiresAt      DateTime?
+  active         Boolean               @default(true)
+  /// Número máximo de personalizações confirmadas por este link (vazio = ilimitado).
+  maxUses        Int?
+  useCount       Int                   @default(0)
+  lastUsedAt     DateTime?
+  createdById    String?
+  createdBy      AdminUser?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime              @default(now())
+  customizations BasketCustomization[]
+
+  @@index([basketId])
+}
+
+model Customer {
+  id             String                @id @default(cuid())
+  name           String
+  phone          String?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  customizations BasketCustomization[]
+
+  @@index([phone])
+}
+
+model BasketCustomization {
+  id                 String              @id @default(cuid())
+  /// Código curto para referência no WhatsApp (ex.: PR-7K3F9Q).
+  code               String              @unique
+  shareLinkId        String
+  shareLink          ShareLink           @relation(fields: [shareLinkId], references: [id], onDelete: Restrict)
+  basketId           String
+  basket             Basket              @relation(fields: [basketId], references: [id], onDelete: Restrict)
+  customerId         String
+  customer           Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  status             CustomizationStatus @default(CONFIRMED)
+  mode               CustomizationMode
+  basketName         String
+  originalPrice      Decimal             @db.Decimal(10, 2)
+  originalItemsValue Decimal             @db.Decimal(10, 2)
+  finalItemsValue    Decimal             @db.Decimal(10, 2)
+  discount           Decimal             @db.Decimal(10, 2)
+  surcharge          Decimal             @db.Decimal(10, 2)
+  substitutionFees   Decimal             @db.Decimal(10, 2)
+  finalPrice         Decimal             @db.Decimal(10, 2)
+  difference         Decimal             @db.Decimal(10, 2)
+  /// Lista textual das alterações (registro legível).
+  changes            Json
+  notes              String?
+  whatsappNumber     String
+  whatsappMessage    String
+  userAgent          String?
+  createdAt          DateTime            @default(now())
+  whatsappOpenedAt   DateTime?
+  statusUpdatedAt    DateTime?
+  items              CustomizationItem[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CustomizationItem {
+  id                  String              @id @default(cuid())
+  customizationId     String
+  customization       BasketCustomization @relation(fields: [customizationId], references: [id], onDelete: Cascade)
+  productId           String?
+  productName         String
+  unit                String
+  unitPrice           Decimal             @db.Decimal(10, 2)
+  originalQuantity    Int
+  finalQuantity       Int
+  changeType          ItemChange
+  /// Quando SUBSTITUTED: produto original que foi trocado.
+  replacedProductId   String?
+  replacedProductName String?
+  replacedQuantity    Int?
+  extraCharge         Decimal             @default(0) @db.Decimal(10, 2)
+  lineTotal           Decimal             @db.Decimal(10, 2)
+  sortOrder           Int                 @default(0)
+
+  @@index([customizationId])
+}

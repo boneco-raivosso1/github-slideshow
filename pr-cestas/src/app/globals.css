@@ -1,0 +1,95 @@
+@import "tailwindcss";
+
+/*
+ * Identidade visual PR Frutas e Verduras
+ * Verde folha (confiança, hortifrúti), laranja abóbora (ação/destaque),
+ * amarelo milho (avisos), vermelho tomate (retirar), fundo creme (feira).
+ */
+@theme {
+  --font-sans: var(--font-nunito), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-baloo), var(--font-nunito), ui-sans-serif, system-ui, sans-serif;
+
+  --color-folha-50: #eef8ef;
+  --color-folha-100: #d6efd9;
+  --color-folha-200: #ade0b4;
+  --color-folha-500: #2f9a45;
+  --color-folha-600: #1f7d34;
+  --color-folha-700: #19652b;
+  --color-folha-800: #154f23;
+  --color-folha-900: #0f3a1a;
+
+  --color-abobora-50: #fff4e8;
+  --color-abobora-100: #ffe3c2;
+  --color-abobora-400: #f9a54a;
+  --color-abobora-500: #f28c28;
+  --color-abobora-600: #d9731a;
+  --color-abobora-700: #b25a12;
+
+  --color-milho-100: #fff3c4;
+  --color-milho-300: #ffd75e;
+  --color-milho-400: #ffc531;
+
+  --color-tomate-50: #fdecea;
+  --color-tomate-100: #f9d2cd;
+  --color-tomate-500: #d64531;
+  --color-tomate-600: #b83524;
+
+  --color-creme: #fbf7ee;
+  --color-creme-escuro: #f3ecdc;
+  --color-tinta: #1f2a1f;
+
+  --animate-pop: pop 220ms ease-out;
+  --animate-fade-up: fade-up 260ms ease-out;
+  --animate-sheet: sheet 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  @keyframes pop {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.18); }
+    100% { transform: scale(1); }
+  }
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes sheet {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background: var(--color-creme);
+  color: var(--color-tinta);
+}
+
+/* Faixa listrada lembrando toldo de feira */
+.toldo {
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--color-folha-600) 0 28px,
+    var(--color-folha-500) 28px 56px
+  );
+}
+
+.toldo-borda {
+  height: 14px;
+  background:
+    radial-gradient(circle at 14px -4px, var(--color-folha-600) 14px, transparent 15px) 0 0 / 28px 14px repeat-x,
+    radial-gradient(circle at 14px -4px, var(--color-folha-500) 14px, transparent 15px) 28px 0 / 56px 14px repeat-x;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-abobora-500);
+  outline-offset: 2px;
+}
